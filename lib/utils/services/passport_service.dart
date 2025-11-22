@@ -1,21 +1,36 @@
 class PassportService {
   PassportService();
 
-  /// Extracts passport number from passports
-  /// Format: X followed by 7 digits (e.g., X3860093)
+  /// Extracts passport number from MRZ (Machine Readable Zone)
+  /// MRZ Line 2 Format: PASSPORTNO<CHECKDIGIT NATIONALITY YYMMDD CHECKDIGIT SEX YYMMDD CHECKDIGIT...
   static String extractPassportNumber(String text) {
-    // Try multiple patterns for passport number
+    // Primary: Extract from MRZ second line (standardized across all passports)
+    final mrzLine2Pattern = RegExp(
+      r'([A-Z0-9<]{9})<?\d\s*([A-Z]{3})\s*\d{6}',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzLine2Pattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final passportNum = mrzMatch.group(1)?.replaceAll('<', '').trim() ?? '';
+      if (passportNum.isNotEmpty && passportNum.length >= 6) {
+        return passportNum;
+      }
+    }
+
+    // Fallback: Label-based extraction for various passport formats
     final patterns = [
-      RegExp(r'NO\.\s*PASPOR[^\n]*[:\s]*([A-Z]\d{7})', caseSensitive: false),
-      RegExp(r'PASSPORT\s*NO[^\n]*[:\s]*([A-Z]\d{7})', caseSensitive: false),
-      RegExp(r'\b([A-Z]\d{7})\b'),
+      // Standard formats
+      RegExp(r'PASSPORT\s*N[O°U][.\s:]*([A-Z0-9]{6,9})', caseSensitive: false),
+      RegExp(r'NO\.\s*PASPOR[^\n]*[:\s]*([A-Z0-9]{6,9})', caseSensitive: false),
+      // Generic alphanumeric passport number
+      RegExp(r'\b([A-Z]{1,2}\d{6,8})\b'),
     ];
 
     for (var pattern in patterns) {
       final match = pattern.firstMatch(text);
       if (match != null) {
-        final captured = match.group(1) ?? match.group(0) ?? '';
-        if (captured.isNotEmpty && RegExp(r'^[A-Z]\d{7}$').hasMatch(captured)) {
+        final captured = match.group(1)?.trim() ?? '';
+        if (captured.isNotEmpty && captured.length >= 6) {
           return captured;
         }
       }
@@ -23,23 +38,32 @@ class PassportService {
     return '';
   }
 
-  /// Extracts full name from Indonesian passport
+  /// Extracts full name from passport using MRZ
+  /// MRZ Line 1 Format: P<COUNTRY_CODE SURNAME<<GIVEN_NAMES<<<<<<<<<<<<<<
   static String extractName(String text) {
-    // Look for "NAMA LENGKAP" or "FULL NAME" label
+    // Primary: Extract from MRZ first line (standardized across all passports)
+    final mrzNamePattern = RegExp(
+      r'P<[A-Z]{3}([A-Z]+)<<([A-Z<]+?)(?=<{2,})',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzNamePattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final surname = mrzMatch.group(1)?.trim() ?? '';
+      final givenNames = mrzMatch.group(2)?.replaceAll('<', ' ').trim() ?? '';
+      if (surname.isNotEmpty && givenNames.isNotEmpty) {
+        return '$givenNames $surname';
+      }
+    }
+
+    // Fallback: Label-based extraction
     final namePatterns = [
-      // MRZ format: p<IDNLASTNAME<<FIRSTNAME<MIDDLENAME
       RegExp(
-        r'p<[A-Z]{3}([A-Z]+)<<([A-Z<]+?)(?=<{5,}|\s|$)',
-        caseSensitive: false,
-      ),
-      // Traditional label format
-      RegExp(
-        r'NAMA LENGKAP\s*[/\\]\s*FULL NAME[:\s]*\n?\s*([A-Z\s]+?)(?=\n|KEWARGANEGARAAN|NATIONALITY)',
+        r'(?:SURNAME|NAME|NOMBRE|NOM)[:\s/]*\n?\s*([A-Z\s]+?)(?=\n|GIVEN|FIRST)',
         caseSensitive: false,
         multiLine: true,
       ),
       RegExp(
-        r'FULL NAME[:\s]*\n?\s*([A-Z\s]+?)(?=\n|NATIONALITY)',
+        r'FULL NAME[:\s]*\n?\s*([A-Z\s]+?)(?=\n)',
         caseSensitive: false,
         multiLine: true,
       ),
@@ -48,36 +72,35 @@ class PassportService {
     for (var pattern in namePatterns) {
       final match = pattern.firstMatch(text);
       if (match != null) {
-        // Check if it's MRZ format (has 2 groups)
-        if (match.groupCount >= 2 && match.group(2) != null) {
-          final lastName = match.group(1)?.trim() ?? '';
-          final givenNames = match.group(2)?.replaceAll('<', ' ').trim() ?? '';
-          if (lastName.isNotEmpty && givenNames.isNotEmpty) {
-            return '$givenNames $lastName';
-          }
-        } else {
-          // Traditional format
-          final name = match.group(1)?.trim() ?? '';
-          if (name.isNotEmpty && name.length > 3) {
-            return name;
-          }
+        final name = match.group(1)?.trim() ?? '';
+        if (name.isNotEmpty && name.length > 3) {
+          return name;
         }
       }
     }
     return '';
   }
 
-  /// Extracts date of birth from Indonesian passport
+  /// Extracts date of birth from passport using MRZ
+  /// MRZ Line 2 Format: PASSPORTNO<CD COUNTRY YYMMDD<CD SEX YYMMDD<CD...
   static String extractDateOfBirth(String text) {
-    // Indonesian format: DD MMM YYYY (e.g., 22 OCT 2004)
+    // Primary: Extract from MRZ second line (YYMMDD format)
+    final mrzDobPattern = RegExp(
+      r'[A-Z0-9<]{9}<\d\s*[A-Z]{3}\s*(\d{6})<\d',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzDobPattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final dobYYMMDD = mrzMatch.group(1) ?? '';
+      if (dobYYMMDD.length == 6) {
+        return _formatMRZDate(dobYYMMDD);
+      }
+    }
+
+    // Fallback: Label-based extraction for human-readable dates
     final dobPatterns = [
       RegExp(
-        r'TGL\s*LAH[nI]*[/\\]?\s*DATE\s*[DO]F\s*BIRTH[:\s]*\n?\s*(\d{1,2}\s+[A-Z]{3}\s+\d{4})',
-        caseSensitive: false,
-        multiLine: true,
-      ),
-      RegExp(
-        r'DATE\s*OF\s*BIRTH[:\s]*\n?\s*(\d{1,2}\s+[A-Z]{3}\s+\d{4})',
+        r'(?:DATE\s*OF\s*)?BIRTH[:\s]*\n?\s*(\d{1,2}[./\s-]+(?:[A-Z]{3}|\d{1,2})[./\s-]+\d{2,4})',
         caseSensitive: false,
         multiLine: true,
       ),
@@ -99,24 +122,32 @@ class PassportService {
     return '';
   }
 
-  /// Extracts date of expiry from Indonesian passport
+  /// Extracts date of expiry from passport using MRZ
+  /// MRZ Line 2 Format: ...SEX YYMMDD<CD OPTIONAL_DATA<<<<<<<<<
   static String extractDateOfExpiry(String text) {
-    // Look for expiry date
+    // Primary: Extract from MRZ second line (YYMMDD format after sex field)
+    final mrzExpiryPattern = RegExp(
+      r'[A-Z0-9<]{9}<\d\s*[A-Z]{3}\s*\d{6}<\d\s*[MF<]\s*(\d{6})<',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzExpiryPattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final expiryYYMMDD = mrzMatch.group(1) ?? '';
+      if (expiryYYMMDD.length == 6) {
+        return _formatMRZDate(expiryYYMMDD);
+      }
+    }
+
+    // Fallback: Label-based extraction for human-readable dates
     final expiryPatterns = [
       RegExp(
-        r'T[OD]L\s*HABIS\s*BERLAKU[/\\]?\s*DATE\s*OF\s*EXPIRY[:\s]*\n?\s*(\d{1,2}\s+[A-Z]{3}\s+\d{4})',
+        r'(?:DATE\s*OF\s*)?EXPIR(?:Y|ATION)[:\s]*\n?\s*(\d{1,2}[./\s-]+(?:[A-Z]{3}|\d{1,2})[./\s-]+\d{2,4})',
         caseSensitive: false,
         multiLine: true,
       ),
       RegExp(
-        r'DATE\s*OF\s*EXPIRY[:\s]*\n?\s*(\d{1,2}\s+[A-Z]{3}\s+\d{4})',
+        r'\b(\d{1,2}\s+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+20\d{2})\b',
         caseSensitive: false,
-        multiLine: true,
-      ),
-      RegExp(
-        r'EXPIRY[:\s]*\n?\s*(\d{1,2}\s+[A-Z]{3}\s+\d{4})',
-        caseSensitive: false,
-        multiLine: true,
       ),
     ];
 
@@ -132,7 +163,7 @@ class PassportService {
     return '';
   }
 
-  /// Extracts date of issue from Indonesian passport
+  /// Extracts date of issue from passport
   static String extractDateOfIssue(String text) {
     final issuePatterns = [
       RegExp(
@@ -159,14 +190,24 @@ class PassportService {
     return '';
   }
 
-  /// Extracts nationality from Indonesian passport
+  /// Extracts nationality from passport using MRZ
+  /// MRZ Line 2 Format: PASSPORTNO<CD COUNTRY_CODE YYMMDD...
   static String extractNationality(String text) {
+    // Primary: Extract from MRZ second line (3-letter country code)
+    final mrzNationalityPattern = RegExp(
+      r'[A-Z0-9<]{9}<\d\s*([A-Z]{3})\s*\d{6}',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzNationalityPattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final countryCode = mrzMatch.group(1)?.trim() ?? '';
+      if (countryCode.isNotEmpty && countryCode.length == 3) {
+        return _countryCodeToName(countryCode);
+      }
+    }
+
+    // Fallback: Label-based extraction
     final nationalityPatterns = [
-      RegExp(
-        r'KEWARGANEGARAAN\s*[/\\]\s*NATIONALUTY[:\s]*\n?\s*([A-Z]+)',
-        caseSensitive: false,
-        multiLine: true,
-      ),
       RegExp(
         r'NATIONALITY[:\s]*\n?\s*([A-Z]+)',
         caseSensitive: false,
@@ -178,7 +219,7 @@ class PassportService {
       final match = pattern.firstMatch(text);
       if (match != null) {
         final nationality = match.group(1)?.trim() ?? '';
-        if (nationality.isNotEmpty && nationality != 'NATIONALUTY') {
+        if (nationality.isNotEmpty) {
           return nationality;
         }
       }
@@ -186,7 +227,7 @@ class PassportService {
     return '';
   }
 
-  /// Extracts place of birth from Indonesian passport
+  /// Extracts place of birth from passport
   static String extractPlaceOfBirth(String text) {
     final pobPatterns = [
       RegExp(
@@ -213,31 +254,44 @@ class PassportService {
     return '';
   }
 
-  /// Extracts sex/gender from Indonesian passport
+  /// Extracts sex/gender from passport using MRZ
+  /// MRZ Line 2 Format: ...YYMMDD<CD SEX YYMMDD...
   static String extractSex(String text) {
+    // Primary: Extract from MRZ second line (M/F/< format)
+    final mrzSexPattern = RegExp(
+      r'[A-Z0-9<]{9}<\d\s*[A-Z]{3}\s*\d{6}<\d\s*([MF<])',
+      caseSensitive: false,
+    );
+    final mrzMatch = mrzSexPattern.firstMatch(text);
+    if (mrzMatch != null) {
+      final sex = mrzMatch.group(1)?.toUpperCase() ?? '';
+      if (sex == 'M' || sex == 'F') {
+        return sex;
+      }
+    }
+
+    // Fallback: Label-based extraction
     final sexPatterns = [
       RegExp(
-        r'KELAMIN[/\\]?\s*SEX[:\s]*\n?\s*([MF]|UM|LAKI|PEREMPUAN)',
+        r'SEX[:\s]*\n?\s*([MF]|MALE|FEMALE|UM|LAKI|PEREMPUAN)',
         caseSensitive: false,
         multiLine: true,
       ),
-      RegExp(r'SEX[:\s]*\n?\s*([MF])', caseSensitive: false, multiLine: true),
     ];
 
     for (var pattern in sexPatterns) {
       final match = pattern.firstMatch(text);
       if (match != null) {
-        final sex = match.group(1)?.trim() ?? '';
-        // Convert Indonesian format to M/F
-        if (sex == 'UM' || sex.toUpperCase() == 'LAKI') return 'M';
-        if (sex.toUpperCase() == 'PEREMPUAN') return 'F';
-        if (sex == 'M' || sex == 'F') return sex;
+        final sex = match.group(1)?.toUpperCase().trim() ?? '';
+        if (sex == 'M' || sex == 'MALE' || sex == 'UM' || sex == 'LAKI')
+          return 'M';
+        if (sex == 'F' || sex == 'FEMALE' || sex == 'PEREMPUAN') return 'F';
       }
     }
     return '';
   }
 
-  /// Extracts country code from Indonesian passport
+  /// Extracts country code from passport
   static String extractCountryCode(String text) {
     final codePatterns = [
       // MRZ format: p<IDN...
@@ -267,7 +321,7 @@ class PassportService {
     return '';
   }
 
-  /// Extracts issuing office from Indonesian passport
+  /// Extracts issuing office from passport
   static String extractIssuingOffice(String text) {
     final officePatterns = [
       RegExp(
@@ -295,10 +349,94 @@ class PassportService {
   }
 
   /// Extracts MRZ (Machine Readable Zone) lines from passport
+  /// Standard format: 2 lines of 44 characters each for TD-3 (passport)
   static List<String> extractMRZ(String text) {
-    final mrzPattern = RegExp(r'p<[A-Z]{3}[A-Z<]+<+\d+', caseSensitive: false);
-    final matches = mrzPattern.allMatches(text);
-    return matches.map((m) => m.group(0) ?? '').toList();
+    final lines = <String>[];
+
+    // Line 1: P<COUNTRY_CODE SURNAME<<GIVEN_NAMES
+    final line1Pattern = RegExp(r'P<[A-Z]{3}[A-Z<]{39}', caseSensitive: false);
+    final line1Match = line1Pattern.firstMatch(text);
+    if (line1Match != null) {
+      lines.add(line1Match.group(0) ?? '');
+    }
+
+    // Line 2: PASSPORTNO<CD COUNTRY YYMMDD CD SEX YYMMDD CD OPTIONAL<<<CD
+    final line2Pattern = RegExp(r'[A-Z0-9<]{44}', caseSensitive: false);
+    final line2Matches = line2Pattern.allMatches(text);
+    for (var match in line2Matches) {
+      final line = match.group(0) ?? '';
+      // Validate it looks like MRZ line 2 (contains digits and follows line 1)
+      if (line.contains(RegExp(r'\d')) && !line.startsWith('P<')) {
+        lines.add(line);
+        break;
+      }
+    }
+
+    return lines;
+  }
+
+  /// Helper function to format MRZ date (YYMMDD) to human-readable format
+  static String _formatMRZDate(String yymmdd) {
+    if (yymmdd.length != 6) return yymmdd;
+
+    final yy = int.tryParse(yymmdd.substring(0, 2)) ?? 0;
+    final mm = int.tryParse(yymmdd.substring(2, 4)) ?? 0;
+    final dd = int.tryParse(yymmdd.substring(4, 6)) ?? 0;
+
+    // Assume years 00-30 are 2000s, 31-99 are 1900s
+    final yyyy = yy <= 30 ? 2000 + yy : 1900 + yy;
+
+    final months = [
+      '',
+      'JAN',
+      'FEB',
+      'MAR',
+      'APR',
+      'MAY',
+      'JUN',
+      'JUL',
+      'AUG',
+      'SEP',
+      'OCT',
+      'NOV',
+      'DEC',
+    ];
+
+    if (mm >= 1 && mm <= 12) {
+      return '$dd ${months[mm]} $yyyy';
+    }
+
+    return yymmdd;
+  }
+
+  /// Helper function to convert country code to name
+  static String _countryCodeToName(String code) {
+    final Map<String, String> countryCodes = {
+      'IDN': 'INDONESIA',
+      'USA': 'UNITED STATES',
+      'GBR': 'UNITED KINGDOM',
+      'CAN': 'CANADA',
+      'AUS': 'AUSTRALIA',
+      'IND': 'INDIA',
+      'CHN': 'CHINA',
+      'JPN': 'JAPAN',
+      'KOR': 'SOUTH KOREA',
+      'SGP': 'SINGAPORE',
+      'MYS': 'MALAYSIA',
+      'THA': 'THAILAND',
+      'PHL': 'PHILIPPINES',
+      'VNM': 'VIETNAM',
+      'FRA': 'FRANCE',
+      'DEU': 'GERMANY',
+      'ITA': 'ITALY',
+      'ESP': 'SPAIN',
+      'NLD': 'NETHERLANDS',
+      'BRA': 'BRAZIL',
+      'MEX': 'MEXICO',
+      'ARG': 'ARGENTINA',
+    };
+
+    return countryCodes[code.toUpperCase()] ?? code;
   }
 
   /// Comprehensive extraction of all passport information
